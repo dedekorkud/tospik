@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light dark">
+<title>Tospik</title>
+<link rel="icon" href="/web/simge.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/web/simge-180.png">
+<link rel="manifest" href="/web/tospik.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Tospik">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script src="/web/tema.js"></script>
+<link rel="stylesheet" href="/web/stil.css">
+</head>
+<body>
+<header id="ust">
+  <a class="marka" href="#ofis" aria-label="Tospik, ofise dön"><img src="/web/simge.svg" alt="" width="36" height="36"><b>Tospik</b></a>
+  <p id="ozet" role="status">Bağlanıyor</p>
+  <span id="baglanti" class="rozet">bağlanıyor</span>
+</header>
+<nav id="menu" aria-label="Menü"></nav>
+<main id="icerik" tabindex="-1">
+  <a id="geriayar" href="#ayarlar" hidden>‹ Ayarlar</a>
+  <section id="s-ofis">
+    <a id="ofishata" href="#hatalar" role="status" hidden></a>
+    <a id="ofiskarar" href="#onaylar" hidden></a>
+    <div id="o3" hidden><div class="o3ust"><div id="o3odalar" role="group" aria-label="Oda seç"></div><button type="button" class="o3gor" data-o3gor="duz">Düz görünüm</button></div>
+      <div class="o3gov"><div id="o3sahne"></div><aside id="o3liste" aria-label="Ajanların işleri"></aside></div></div>
+    <button type="button" class="o3gor" id="o3duz" data-o3gor="3b" hidden>3B ofise geç</button><div id="kat"></div></section>
+  <section id="s-hatalar" hidden></section>
+  <section id="s-servisler" hidden></section>
+  <section id="s-gorevler" hidden></section>
+  <section id="s-daha" hidden></section>
+  <section id="s-onaylar" hidden></section>
+  <section id="s-sistem" hidden></section>
+  <section id="s-limitler" hidden></section>
+  <section id="s-ayarlar" hidden></section>
+</main>
+<dialog id="pencere"></dialog>
+<div id="bildirim" role="status" aria-live="polite"></div>
+<script src="/web/limit.js"></script>
+<script src="/web/sistem.js"></script>
+<script src="/web/karar.js"></script>
+<script src="/web/ofis.js"></script>
+<script src="/web/uygulama.js"></script>
+</body>
+</html>

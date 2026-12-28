@@ -1,0 +1,25 @@
+{
+  "dinle": { "adres": "127.0.0.1", "port": 8090 },
+  "izinli_adlar": [],
+  "https": false,
+  "adres": "",
+  "yonetici": "claude",
+  "odalar": [
+    { "id": "ana", "ad": "Ana bilgisayar" },
+    { "id": "gpu", "ad": "GPU makinesi" },
+    { "id": "sunucu", "ad": "Sunucu" },
+    { "id": "bulut", "ad": "Bulut" }
+  ],
+  "ajanlar": [
+    { "id": "claude", "ad": "Claude Code", "oda": "ana", "rol": "Yönetici", "limit": "Claude" },
+    { "id": "codex", "ad": "Codex", "oda": "ana", "rol": "Kod İnceleme" },
+    { "id": "copilot", "ad": "Copilot", "oda": "ana", "rol": "Hızlı Destek" },
+    { "id": "gemini", "ad": "Gemini", "oda": "bulut", "rol": "Görsel ve Belge" },
+    { "id": "hermes", "ad": "Hermes", "oda": "sunucu", "rol": "Araştırma" },
+    { "id": "yerel", "ad": "Yerel model", "oda": "gpu", "rol": "Özet ve Taslak", "tur": "model" }
+  ],
+  "servisler": [
+    { "id": "model-api", "ad": "Model API", "oda": "gpu", "url": "http://127.0.0.1:11434/" }
+  ],
+  "ntfy": null
+}

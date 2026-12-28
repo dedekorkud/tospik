@@ -1,0 +1,7 @@
+.git
+.venv
+__pycache__
+ayar.json
+*.db*
+node_modules
+ekran

@@ -1,0 +1,9 @@
+{
+  "id": "/", "name": "Tospik", "short_name": "Tospik", "lang": "tr", "start_url": "/", "scope": "/", "display": "standalone",
+  "background_color": "#f4f2ee", "theme_color": "#ffffff",
+  "icons": [
+    { "src": "/web/simge-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/web/simge-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/web/simge-maske-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -1,0 +1,4 @@
+// web/three-ofis.js paketinin girişi. Üretim: npm i three@0.188.0 && bun build araclar/three-giris.js --minify --format=esm --target=browser --outfile=web/three-ofis.js (ilk satırdaki lisans notunu geri koy)
+export { AmbientLight, BoxGeometry, BufferAttribute, CanvasTexture, CapsuleGeometry, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DirectionalLight, Group, HemisphereLight, IcosahedronGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, OrthographicCamera, PCFShadowMap, PlaneGeometry, PointLight, Quaternion, Raycaster, Scene, ShadowMaterial, SphereGeometry, Sprite, SpriteMaterial, SRGBColorSpace, TorusGeometry, Vector2, Vector3, WebGLRenderer, ACESFilmicToneMapping } from "three";
+export { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+export { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";

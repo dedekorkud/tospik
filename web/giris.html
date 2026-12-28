@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="color-scheme" content="light dark">
+<title>Tospik, giriş</title>
+<link rel="icon" href="/web/simge.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/web/simge-180.png">
+<script src="/web/tema.js"></script>
+<link rel="stylesheet" href="/web/stil.css">
+</head>
+<body class="giris">
+<main>
+  <img src="/web/simge.svg" alt="">
+  <h1>Tospik</h1>
+  <form id="form" class="form">
+    <label>Şifre<input type="password" name="sifre" autocomplete="current-password" maxlength="200" required autofocus></label>
+    <button class="dugme ana">Aç</button>
+    <p id="sonuc" role="alert"></p>
+  </form>
+  <p class="k">Şifre ilk açılışta sunucunun konsoluna yazılır. Yenisi: <code>python sunucu.py sifre</code></p>
+</main>
+<script src="/web/giris.js"></script>
+</body>
+</html>
