@@ -17,12 +17,15 @@
 
 Adres ve belirteç: TOSPIK_ADRES ve TOSPIK_BELIRTEC ortam değişkenleri ya da ~/.tospik.json {"adres": "...", "belirtec": "..."}
 --sessiz: hiçbir şey yazmaz, hata olsa da 0 döner (kancalar için).
+--kanca: yalnız "durum" ile. stdin'deki kanca verisinden oturum kimliği (session_id) okunup gönderilir: aynı ajan adıyla açık
+iki pencereden biri bitince ajan boşta görünmez. Bu bayrak yoksa stdin'e dokunulmaz (betik döngüsünün girdisi yutulmaz).
 """
 import argparse
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -80,7 +83,7 @@ def komutlar():
     k = p.add_subparsers(dest="komut", required=True)
     ek = lambda ad: k.add_parser(ad, parents=[ortak])
     a = ek("durum"); a.add_argument("ajan"); a.add_argument("durum", choices=["calisiyor", "bekliyor", "onay", "bosta", "kapali"]); a.add_argument("gorev", nargs="?", default="")
-    a.add_argument("--veren", default=""); a.add_argument("--ad"); a.add_argument("--oda"); a.add_argument("--rol"); a.add_argument("--proje", action="store_true")
+    a.add_argument("--veren", default=""); a.add_argument("--ad"); a.add_argument("--oda"); a.add_argument("--rol"); a.add_argument("--proje", action="store_true"); a.add_argument("--kanca", action="store_true")
     a = ek("altajan"); a.add_argument("durum", choices=["calisiyor", "bosta"]); a.add_argument("--veren", default=""); a.add_argument("--oda")
     a = ek("gorev"); a.add_argument("baslik"); a.add_argument("--durum", choices=["bekliyor", "suruyor", "bitti"], default="bekliyor"); a.add_argument("--oncelik", choices=["normal", "yuksek"], default="normal")
     a = ek("hata"); a.add_argument("baslik"); a.add_argument("--seviye", choices=["kritik", "uyari", "bilgi"], default="uyari"); a.add_argument("--ayrinti", default=""); a.add_argument("--kaynak", default="")
@@ -95,12 +98,38 @@ def komutlar():
     return p
 
 
+def oturum_kimligi(sure=2):
+    """Kanca verisindeki session_id; yoksa boş. stdin kapanmazsa en çok `sure` saniye beklenir."""
+    ham = []
+    try:
+        if sys.stdin.isatty():
+            return ""
+    except (AttributeError, ValueError, OSError):
+        pass
+
+    def oku():
+        try:
+            b = sys.stdin.buffer
+            ham.append(getattr(b, "raw", b).read())      # ham akış: süre dolarsa çıkışta tampon kilidine takılmaz
+        except (AttributeError, ValueError, OSError):
+            pass
+    t = threading.Thread(target=oku, daemon=True)
+    t.start()
+    t.join(sure)
+    try:
+        return str(json.loads(ham[0]).get("session_id") or "")
+    except (IndexError, ValueError, TypeError, AttributeError, RecursionError):
+        return ""
+
+
 def calistir(a):
-    x = {k: v for k, v in vars(a).items() if k not in ("komut", "sessiz") and v is not None}
+    x = {k: v for k, v in vars(a).items() if k not in ("komut", "sessiz", "kanca") and v is not None}
     if a.komut == "durum":
         if x.pop("proje"):
             x["gorev"] = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).name
         x["id"] = x.pop("ajan")
+        if a.kanca and (kim := oturum_kimligi()):
+            x["oturum"] = kim
         return istek("/api/is/ajan", x)
     if a.komut == "altajan":
         try:

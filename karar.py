@@ -23,6 +23,11 @@ def is_gunu():
     return (suan() - timedelta(hours=GUN_BASI)).date()
 
 
+def proje_anahtari(p):
+    """Karşılaştırma için: yalnız harf büyüklüğü yok sayılır (I, İ, ı, i aynı); noktalama ve boşluk adı ayırır."""
+    return p.replace("İ", "i").replace("ı", "i").casefold()
+
+
 def puan(k, g):
     """Son gün en ağır basar, sonra etki, sonra bekleme süresi (en çok 14 gün sayılır)."""
     kalan = (date.fromisoformat(k["son"]) - g).days if k["son"] else None
@@ -46,11 +51,11 @@ def sec(L, g, gorulen=(), adet=EN_COK):
     """En yüksek puanlı kararlar. Aynı projeden ikincisi, ancak son günü geldiyse ya da başka proje kalmadıysa girer."""
     L = sorted(L, key=lambda k: (-puan(k, g), k["acildi"], k["id"]))
     ilk = [k for k in L if k["son"] and date.fromisoformat(k["son"]) <= g]
-    gorulen = {*gorulen, *(k["proje"] for k in ilk)}
+    gorulen = {proje_anahtari(p) for p in (*gorulen, *(k["proje"] for k in ilk))}
     for k in L:
-        if k not in ilk and k["proje"] not in gorulen:
+        if k not in ilk and proje_anahtari(k["proje"]) not in gorulen:
             ilk.append(k)
-            gorulen.add(k["proje"])
+            gorulen.add(proje_anahtari(k["proje"]))
     return (ilk + [k for k in L if k not in ilk])[:max(0, adet)]
 
 
@@ -77,9 +82,10 @@ def kur(vt, deger, ntfy, ntfy_var, yay, oturum, ayni_kaynak, isci, govde):
         islem = x.get("islem")
         p = duz(x.get("proje"), 40)
         if islem == "liste":
+            ayni = lambda k: not p or proje_anahtari(k["proje"]) == proje_anahtari(p)
             sinir = (suan().date() - timedelta(days=7)).isoformat()
-            return {"acik": [k for k in acik() if p in ("", k["proje"])],
-                    "biten": [dict(k) for k in vt.execute("select * from karar where durum='bitti' and kapatan='kullanici' and bitis>=? order by bitis desc", (sinir,)) if p in ("", k["proje"])]}
+            return {"acik": [k for k in acik() if ayni(k)],
+                    "biten": [dict(k) for k in vt.execute("select * from karar where durum='bitti' and kapatan='kullanici' and bitis>=? order by bitis desc", (sinir,)) if ayni(k)]}
         if islem == "bitir":
             n = vt.execute("update karar set durum='bitti', bitis=?, kapatan='ajan' where id=? and durum='acik'", (suan().date().isoformat(), str(x.get("id")))).rowcount
             if not n:
@@ -99,8 +105,11 @@ def kur(vt, deger, ntfy, ntfy_var, yay, oturum, ayni_kaynak, isci, govde):
                 raise HTTPException(400, "Son gün YYYY-AA-GG olmalı")
         if sirli("\n".join((p, *a.values()))):
             raise HTTPException(422, "Kararda şifre, telefon, e-posta ya da kimlik bilgisi var; çıkarıp yeniden gönder")
-        i = hashlib.sha1(f"{ad_yap(p)}|{ad_yap(a['soru'], 999)}".encode()).hexdigest()[:8]
-        e = vt.execute("select * from karar where id=?", (i,)).fetchone()
+        # Önce aynı proje ve sorunun kaydı aranır: eski kimlik düzeniyle açılmış kararlar kimliğini korur.
+        s = ad_yap(a["soru"], 999)
+        e = next((k for k in vt.execute("select * from karar") if proje_anahtari(k["proje"]) == proje_anahtari(p) and ad_yap(k["soru"], 999) == s), None)
+        # "\n" eski "proje|soru" girdisiyle çakışmayı önler; proje adında noktalama yumuşatılmaz ki "web_app" ile "web-app" ayrı kalsın
+        i = e["id"] if e else hashlib.sha1(f"{p}\n{s}".encode()).hexdigest()[:8]
         if e and e["durum"] == "bitti" and e["kapatan"] == "kullanici" and e["bitis"] > (suan().date() - timedelta(days=30)).isoformat():
             raise HTTPException(409, f"Bu karar ekrandan {e['bitis']} günü kapatıldı; yeniden sormak gerekiyorsa soruyu değişen duruma göre yaz")
         if e and e["durum"] == "acik":      # aynı soru yeniden yazılırsa bekleme süresi ve erteleme korunur

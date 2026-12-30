@@ -54,8 +54,8 @@ docker run -p 127.0.0.1:8090:8090 -v tospik:/veri tospik
 | `odalar` | 1 ile 8 arası oda: `id`, `ad` |
 | `ajanlar` | toplam en çok 24 ajan: `id`, `ad`, `rol` (görevi, "ad - görev" biçiminde görünür), `oda` (oda kimliği), `tur` (`ajan` ya da `model`), `limit` (Limitler sayfasındaki hizmet adı) |
 | `yonetici` | yönetici masasındaki ajanın kimliği; yazılmazsa ilk ajan |
-| `servisler` | dakikada bir denenen en çok 12 servis: `id`, `ad`, `oda`, `url` |
-| `ntfy` | isteğe bağlı telefon bildirimi: `{"url": "https://ntfy.sh", "konu": "konu-adin", "belirtec": "isteğe bağlı"}`. Herkese açık sunucuda konu uzun ve rastgele olmalı: adını bilen bildirimleri okur |
+| `servisler` | dakikada bir denenen en çok 12 servis: `id`, `ad`, `oda`, `url`, isteğe bağlı `beklenen`. 404, 410 ve 5xx dışındaki cevap çalışıyor sayılır (401 ve 403 de: yalnız giriş istiyor); art arda iki başarısızlıkta durdu görünür. Adresi olağan hâlde başka kod döndürüyorsa `beklenen` yaz (örneğin `404`): o zaman yalnız o kod çalışıyor sayılır |
+| `ntfy` | isteğe bağlı telefon bildirimi (gitmeyen kritik hata bir gün boyunca yeniden denenir): `{"url": "https://ntfy.sh", "konu": "konu-adin", "belirtec": "isteğe bağlı"}`. Herkese açık sunucuda konu uzun ve rastgele olmalı: adını bilen bildirimleri okur |
 | `dinle` | `adres` ve `port`; varsayılan 127.0.0.1:8090 |
 | `izinli_adlar` | paneli açtığın ek alan adları |
 | `https` | HTTPS sağlayan vekil arkasında `true`; çerez Secure olur |
@@ -93,13 +93,16 @@ Durumlar: `calisiyor`, `bekliyor`, `onay` (senden cevap bekliyor), `bosta`, `kap
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py durum claude calisiyor --proje --sessiz" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py durum claude bosta --sessiz" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py durum claude calisiyor --proje --sessiz --kanca" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py durum claude bosta --sessiz --kanca" }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "timeout": 10, "command": "python /yol/bildir.py durum claude bosta --sessiz --kanca" }] }],
     "SubagentStart": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py altajan calisiyor --veren claude --sessiz" }] }],
     "SubagentStop": [{ "hooks": [{ "type": "command", "async": true, "command": "python /yol/bildir.py altajan bosta --sessiz" }] }]
   }
 }
 ```
+
+`--kanca` ile `durum`, kancanın stdin'deki `session_id` değerini de okuyup gönderir; bayrak yoksa stdin'e dokunulmaz. Aynı ajan adıyla birden çok pencere açıksa ajan, sonuncusu bitene kadar meşgul görünür. `SessionEnd`, `Stop` gelmeden kapatılan pencereyi (örneğin iş kesildikten sonra) temizler; `async` değildir ve `timeout` taşır, çünkü Claude Code `SessionEnd` kancalarına varsayılan olarak yalnız 1,5 saniye verir. İkisini de bildirmeyen oturum 6 saat sonra unutulur; bu kadar süre susan ajan bilinmiyor görünür. Oturum kimliği göndermeyen istemci eskisi gibi çalışır: `bosta` ajanı boşa alır.
 
 İstem metni hiçbir zaman gönderilmez. `--proje` yalnız klasör adını, alt ajan kancaları yalnız ajan kimliğini ve türünü yollar. Klasör adı gizliyse `--proje` yerine sabit bir metin yaz.
 

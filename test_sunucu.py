@@ -148,6 +148,120 @@ def test_alt_ajan_ve_yonetici():
     assert not alt() and any(g["ad"] == "Alt ajan" for g in c.get("/api/ayrinti").json()["gecmis"])
 
 
+def test_oturumlar():
+    c = girisli()
+    S.vt.execute("delete from gecmis")
+    a = lambda: next(x for x in c.get("/api/durum").json()["ajanlar"] if x["id"] == "claude")
+    yaz("ajan", id="claude", durum="calisiyor", gorev="bir", oturum="o1")
+    yaz("ajan", id="claude", durum="calisiyor", gorev="iki", oturum="o2")
+    yaz("ajan", id="claude", durum="bosta", oturum="o2")
+    assert (a()["durum"], a()["gorev"]) == ("calisiyor", "bir")                 # süren oturuma dönülür
+    yaz("ajan", id="claude", durum="bosta", oturum="o1")
+    assert a()["durum"] == "bosta" and not S.vt.execute("select 1 from gecmis where bit is null").fetchone()
+    yaz("ajan", id="claude", durum="calisiyor", gorev="bir", oturum="olu")     # Stop gelmeyen oturum
+    S.vt.execute("update calisma set ts=ts-?", (S.SESSIZ_SN + 5,))
+    yaz("ajan", id="claude", durum="calisiyor", gorev="iki", oturum="o2")
+    yaz("ajan", id="claude", durum="bosta", oturum="o2")
+    assert a()["durum"] == "bosta"
+    yaz("ajan", id="claude", durum="calisiyor", gorev="bir", oturum="o1")
+    yaz("ajan", id="claude", durum="bosta")                                    # oturum kimliği göndermeyen eski istemci
+    assert a()["durum"] == "bosta" and not S.vt.execute("select 1 from calisma").fetchone()
+
+
+def test_kritik_tekrar():
+    S.vt.execute("delete from hata")
+    asil = S.ntfy
+
+    async def gitmez(*a):
+        return False
+    try:
+        S.ntfy = gitmez
+        yaz("hata", baslik="Bir kez olan hata", seviye="kritik")
+        S.ntfy = asil
+        GIDEN.clear()
+        asyncio.run(S.kritik_tekrar()); asyncio.run(S.kritik_tekrar())
+        assert [g[0] for g in GIDEN] == ["Sorun: Bir kez olan hata"]             # bir kez gider
+        S.vt.execute("update hata set bildirim=0")
+        ayar, S.AYAR["ntfy"] = S.AYAR["ntfy"], None
+        GIDEN.clear()
+        asyncio.run(S.kritik_tekrar())
+        S.AYAR["ntfy"] = ayar
+        assert not GIDEN
+    finally:
+        S.ntfy = asil
+        S.vt.execute("delete from hata")
+
+
+def test_kritige_yukselme_ve_tek_gonderim():
+    S.vt.execute("delete from hata")
+    asil = S.ntfy
+    try:
+        GIDEN.clear()
+        asyncio.run(S.hata_ekle("k", "kritik", "Disk", iz="y"))
+        S.vt.execute("update hata set seviye='uyari', ilk=ilk-1800, bildirim=bildirim-1800")     # 30 dakika önceki uyarı
+        S.son_kritik.clear()
+        GIDEN.clear()
+        asyncio.run(S.hata_ekle("k", "kritik", "Disk", iz="y"))
+        assert len(GIDEN) == 1 and GIDEN[0][0].startswith("Sorun")
+        for sv in ("uyari", "kritik") * 3:                    # seviye gidip gelse de kritik bildirim saatte bir
+            asyncio.run(S.hata_ekle("k", sv, "Disk", iz="y"))
+        assert sum(g[0].startswith("Sorun") for g in GIDEN) == 1, GIDEN
+        S.son_kritik.clear()
+        S.vt.execute("delete from hata")
+
+        async def yavas():
+            async def gec(*a):
+                await asyncio.sleep(0.05)
+                return await sahte_ntfy(*a)
+            S.ntfy = gec
+            GIDEN.clear()
+            g = asyncio.create_task(S.hata_ekle("k", "kritik", "Disk", iz="y"))
+            await asyncio.sleep(0.01)
+            # hata_ekle cevabı beklerken bakım turu çalışır
+            await S.kritik_tekrar()
+            await g
+        asyncio.run(yavas())
+        assert len(GIDEN) == 1 and not S.gidiyor
+    finally:
+        S.ntfy = asil
+        S.vt.execute("delete from hata")
+
+
+def test_servis_kodlari():
+    class Cevap:
+        def __init__(self, kod):
+            self.status_code = kod
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+    def dene(kod, beklenen=None):
+        S.vt.execute("delete from servis")
+        c = type("C", (), {"stream": lambda self, *a: Cevap(kod)})()
+        asyncio.run(S.servis_dene(c, {**S.AYAR["servisler"][0], "beklenen": beklenen}))
+        return S.vt.execute("select durum from servis").fetchone()["durum"] == "calisiyor"
+    assert [dene(k) for k in (200, 302, 401, 403, 404, 410, 500)] == [True, True, True, True, False, False, False]
+    assert dene(404, 404) and not dene(200, 404)
+    S.vt.execute("delete from servis")
+
+
+def test_dolu_tablo():
+    for i in range(80):
+        yaz("limit", ad=f"H satir{i}", yuzde=1)
+    yaz("limit", 409, ad="H fazla", yuzde=1)
+    yaz("limit", ad="H satir0", yuzde=9)
+    S.vt.execute("delete from sinir")
+    S.vt.executemany("insert into notlar(tur,baslik,metin,proje,kim,ts) values('bilgi',?,'metin','dolu','x',1)", [(f"n{i}",) for i in range(5000)])
+    try:
+        yaz("not", 409, tur="bilgi", baslik="yeni", metin="metin", proje="dolu")
+        yaz("not", tur="bilgi", baslik="n0", metin="yeni metin", proje="dolu")
+    finally:
+        S.vt.execute("delete from notlar where proje='dolu'")
+
+
 def test_girdi_sinirlari():
     c = istemci()
     assert c.post("/api/is/gorev", content=b"x" * 30000, headers=H).status_code == 413
@@ -218,6 +332,8 @@ def test_kararlar():
     ekle("", "Projesiz karar olur mu?", 400)
     ekle("a", "Şu numarayı arayayım mı 0532 111 22 33", 422)
     ekle("site", "Sayfa yayına girsin mi?", etki="yayin", son="2030-03-09")
+    buyuk = ekle("SİTE", "Sayfa yayına girsin mi?", etki="yayin", son="2030-03-09")          # yalnız harf büyüklüğü farkı: aynı kayıt
+    assert [k["id"] for k in yaz("karar", islem="liste", proje="Site")["acik"]] == [buyuk["id"]]
     ekle("site", "İkinci sayfa da girsin mi?", son="2030-03-09")
     ekle("uygulama", "Sürüm yükseltilsin mi?", etki="engel")
     ekle("oyun", "Tuş düzeni değişsin mi?")
@@ -242,6 +358,16 @@ def test_kararlar():
     yaz("karar", islem="bitir", id=y)
     yaz("karar", 404, islem="bitir", id=y)
     vt = S.vt
+    q = "Aynı soru iki projede mi?"
+    a, b = ekle("web_app", q)["id"], ekle("web-app", q)["id"]
+    assert a != b and ekle("web_app", q)["id"] == a
+    # eski kimlik düzeniyle açılmış karar kimliğini korur; benzer adlı proje onu ezmez
+    import hashlib
+    eski = hashlib.sha1(f"web-app|{S.ad_yap(q, 999)}".encode()).hexdigest()[:8]
+    vt.execute("delete from karar where id=?", (b,))
+    vt.execute("update karar set id=? where id=?", (eski, a))
+    assert ekle("web_app", q)["id"] == eski and ekle("web-app", q)["id"] != eski
+    assert vt.execute("select proje from karar where id=?", (eski,)).fetchone()["proje"] == "web_app"
     vt.execute("delete from karar"); GIDEN.clear()
     ntfy, S.AYAR["ntfy"] = S.AYAR["ntfy"], {"url": "https://ntfy.invalid", "konu": "x"}
     try:
@@ -277,7 +403,8 @@ def test_ayar():
     assert dene((S.KOK / "ayar.ornek.json").read_text("utf8")).returncode == 0
     oda = [{"id": "a", "ad": "A"}]
     for a in ("{", "[]", {"odalar": []}, {"odalar": oda * 2}, {"odalar": oda}, {"odalar": oda, "ajanlar": [{"id": "x", "oda": "yok"}]},
-              {"odalar": oda, "ajanlar": [], "servisler": [{"id": "s", "oda": "a", "url": "file:///etc/passwd"}]}, {"ntfy": {"url": "https://ntfy.invalid"}}, {"yonetici": "yok"}):
+              {"odalar": oda, "ajanlar": [], "servisler": [{"id": "s", "oda": "a", "url": "file:///etc/passwd"}]}, {"ntfy": {"url": "https://ntfy.invalid"}}, {"yonetici": "yok"},
+              {"odalar": oda, "ajanlar": [], "servisler": [{"id": "s", "oda": "a", "url": "http://x/", "beklenen": "404"}]}):
         r = dene(a)
         assert r.returncode == 1 and "ayar.json okunamadı" in r.stderr, (a, r.stderr[-300:])
 
@@ -299,6 +426,15 @@ def test_bildir():
     finally:
         sys.stdin = eski
     assert IS[-1][1]["id"] == "alt-abc" and IS[-1][1]["rol"] == "Explore" and "gizli" not in str(IS[-1])
+    for ham, beklenen in ((b'{"session_id":"o-1","prompt":"gizli metin"}', "o-1"), (b"", None), (b"[1]", None)):
+        eski, sys.stdin = sys.stdin, types.SimpleNamespace(buffer=io.BytesIO(ham), isatty=lambda: False)
+        try:
+            bildir.calistir(a(["durum", "claude", "bosta", "--sessiz"]))
+            assert "oturum" not in IS[-1][1] and sys.stdin.buffer.tell() == 0     # bayrak yoksa stdin'e dokunulmaz
+            bildir.calistir(a(["durum", "claude", "bosta", "--sessiz", "--kanca"]))
+        finally:
+            sys.stdin = eski
+        assert IS[-1][1].get("oturum") == beklenen and "gizli" not in str(IS[-1]) and "kanca" not in IS[-1][1]
     assert abs(bildir.zaman("+3s") - S.simdi() - 10800) < 3 and bildir.zaman("1900000000") == 1900000000
 
 

@@ -76,7 +76,7 @@ def ayar_oku():
             raise ValueError("odalar 1 ile 8 arasında, kimlikleri dolu ve birbirinden farklı olmalı")
         ajanlar = [{"id": ad_yap(x["id"], 40), "ad": duz(x.get("ad") or x["id"], 30), "oda": ad_yap(x.get("oda"), 40), "rol": duz(x.get("rol"), 40),
                     "tur": x.get("tur") if x.get("tur") in ("ajan", "model") else "ajan", "limit": duz(x.get("limit"), 40)} for x in a["ajanlar"]]
-        servisler = [{"id": ad_yap(x["id"], 40), "ad": duz(x.get("ad") or x["id"], 30), "oda": ad_yap(x.get("oda"), 40), "url": str(x["url"])} for x in a["servisler"]]
+        servisler = [{"id": ad_yap(x["id"], 40), "ad": duz(x.get("ad") or x["id"], 30), "oda": ad_yap(x.get("oda"), 40), "url": str(x["url"]), "beklenen": x.get("beklenen")} for x in a["servisler"]]
         for ad, L, sinir in (("ajan", ajanlar, EN_COK_AJAN), ("servis", servisler, EN_COK_SERVIS)):
             I = [x["id"] for x in L]
             if len(I) > sinir or len(set(I)) != len(I) or "" in I:
@@ -87,6 +87,8 @@ def ayar_oku():
         for x in servisler:
             if urlsplit(x["url"]).scheme not in ("http", "https"):
                 raise ValueError(f"servis '{x['id']}' adresi http ya da https olmalı")
+            if x["beklenen"] is not None and not (type(x["beklenen"]) is int and 100 <= x["beklenen"] <= 599):
+                raise ValueError(f"servis '{x['id']}' için beklenen 100 ile 599 arasında bir durum kodu olmalı")
         yonetici = ad_yap(a.get("yonetici"), 40)
         if "yonetici" not in OKUNAN and yonetici not in [x["id"] for x in ajanlar]:
             yonetici = ajanlar[0]["id"] if ajanlar else ""
@@ -129,6 +131,7 @@ create table if not exists olay(ts int, tur text, kim text);
 create table if not exists sinir(hizmet text, ad text, tur text, yuzde real, kalan text, sifir int, ts int, primary key(hizmet, ad));
 create table if not exists deger(k text primary key, v text);
 create table if not exists oturum(iz text primary key, bitis int);
+create table if not exists calisma(ajan text, oturum text, durum text, gorev text, veren text, ts int, primary key(ajan, oturum));
 create table if not exists belirtec(ad text primary key, iz text unique, ts int, son int default 0);
 """)
 
@@ -191,17 +194,29 @@ async def ntfy(baslik, metin, oncelik=3, etiket="", yol="/"):
     return True
 
 
+son_kritik: dict = {}         # iz -> son kritik bildirimin zamanı: seviye gidip gelse de saatte en çok bir kez
+gidiyor: set = set()          # o an ntfy cevabı beklenen (iz, seviye): aynı hata iki kez gönderilmez
+
+
 async def hata_ekle(kaynak, seviye, baslik, ayrinti="", iz=None):
     """seviye: kritik (hemen bildirilir), uyari (gündüz), bilgi (yalnız ekran). Aynı sorun tek satırda sayılır."""
     baslik, ayrinti, kaynak, t = temiz(baslik, 120), temiz(ayrinti, 300), temiz(kaynak, 30), simdi()
     iz = ozet(iz or kaynak + "|" + re.sub(r"\d+", "#", baslik))[:16]
-    e = vt.execute("select bildirim from hata where iz=?", (iz,)).fetchone()
     vt.execute("insert into hata values(?,?,?,?,?,?,?,1,1,0) on conflict(iz) do update set son=excluded.son,sayi=case when acik=1 then sayi+1 else 1 end,"
-               "ilk=case when acik=1 then ilk else excluded.ilk end,acik=1,ayrinti=excluded.ayrinti,seviye=excluded.seviye,baslik=excluded.baslik", (iz, kaynak, seviye, baslik, ayrinti, t, t))
+               "ilk=case when acik=1 then ilk else excluded.ilk end,acik=1,ayrinti=excluded.ayrinti,seviye=excluded.seviye,baslik=excluded.baslik,"
+               # kritiğe yükselen kayıt önceki uyarının bildirimiyle susturulmaz
+               "bildirim=case when excluded.seviye='kritik' and seviye<>'kritik' then ? else bildirim end", (iz, kaynak, seviye, baslik, ayrinti, t, t, son_kritik.get(iz, 0)))
+    son = vt.execute("select bildirim from hata where iz=?", (iz,)).fetchone()["bildirim"]
     yay()
-    if (seviye == "kritik" or seviye == "uyari" and 8 <= datetime.now().hour < 23) and t - (e["bildirim"] if e else 0) > (3600 if seviye == "kritik" else 6 * 3600):
-        if await ntfy(("Sorun: " if seviye == "kritik" else "Uyarı: ") + baslik, f"{kaynak}. {ayrinti}", 5 if seviye == "kritik" else 3, "warning", "/#hatalar"):
-            vt.execute("update hata set bildirim=? where iz=?", (t, iz))
+    if (seviye == "kritik" or seviye == "uyari" and 8 <= datetime.now().hour < 23) and t - son > (3600 if seviye == "kritik" else 6 * 3600) and (iz, seviye) not in gidiyor:
+        gidiyor.add((iz, seviye))
+        try:
+            if await ntfy(("Sorun: " if seviye == "kritik" else "Uyarı: ") + baslik, f"{kaynak}. {ayrinti}", 5 if seviye == "kritik" else 3, "warning", "/#hatalar"):
+                if seviye == "kritik":
+                    son_kritik[iz] = t
+                vt.execute("update hata set bildirim=? where iz=? and seviye=?", (t, iz, seviye))      # bu arada kritiğe yükseldiyse uyarı onu bildirilmiş saymaz
+        finally:
+            gidiyor.discard((iz, seviye))
     return iz
 
 
@@ -224,7 +239,9 @@ async def servis_dene(c, s):
     bas = time.monotonic()
     try:
         async with c.stream("GET", s["url"]) as r:            # gövde indirilmez
-            tamam, ayrinti = r.status_code < 500, f"HTTP {r.status_code}"
+            kod = r.status_code                               # 401 ve 403: servis ayakta, yalnız giriş istiyor
+            tamam = kod == s["beklenen"] if s.get("beklenen") else kod < 500 and kod not in (404, 410)
+            ayrinti = f"HTTP {kod}"
     except (httpx.HTTPError, httpx.InvalidURL) as e:
         tamam, ayrinti = False, type(e).__name__
     await servis_yaz(s, tamam, int((time.monotonic() - bas) * 1000), ayrinti)
@@ -238,6 +255,26 @@ async def servis_dongu():
             await asyncio.sleep(SERVIS_SN)
 
 
+async def kritik_tekrar():
+    """Bildirimi gitmemiş açık kritik hata bir gün boyunca yeniden denenir: tek seferlik hata kaybolmasın."""
+    if not AYAR["ntfy"]:
+        return
+    t = simdi()
+    for h in vt.execute("select * from hata where acik=1 and seviye='kritik' and bildirim<ilk and bildirim<? and son>?", (t - 3600, t - 86400)).fetchall():
+        anahtar = (h["iz"], "kritik")
+        simdiki = vt.execute("select bildirim from hata where iz=? and acik=1", (h["iz"],)).fetchone()
+        if anahtar in gidiyor or not simdiki or simdiki["bildirim"] != h["bildirim"]:
+            continue                                          # gönderiliyor, bu arada gönderildi ya da kapandı
+        gidiyor.add(anahtar)
+        try:
+            if not await ntfy("Sorun: " + h["baslik"], f"{h['kaynak']}. {h['ayrinti']}", 5, "warning", "/#hatalar"):
+                break                                         # servis kapalı ya da sınır dolu: sonraki turda
+            son_kritik[h["iz"]] = t
+            vt.execute("update hata set bildirim=? where iz=?", (t, h["iz"]))
+        finally:
+            gidiyor.discard(anahtar)
+
+
 async def bakim_dongu():
     while True:
         try:
@@ -248,6 +285,7 @@ async def bakim_dongu():
             vt.execute("delete from ajan where gecici=1 and (durum in ('bosta','kapali') and gorulme<? or gorulme<?)", (t - GECICI_SN, t - 7200))
             vt.execute("delete from gorev where durum='bitti' and ts<?", (t - 7 * 86400,))
             vt.execute("delete from gecmis where id not in (select id from gecmis order by id desc limit 2000)")
+            await kritik_tekrar()
             await K.bakim()
         except (sqlite3.Error, ValueError) as e:
             print("bakım turu atlandı:", type(e).__name__, file=sys.stderr)
@@ -527,7 +565,8 @@ def olay(tur, kim):
 
 
 def ajan_yaz(x):
-    """x: {id, durum, gorev?, veren?, ad?, oda?, rol?, gecici?}. Tanınmayan ajan kendiliğinden masa alır; gecici (alt ajan) işi bitince ayrılır."""
+    """x: {id, durum, gorev?, veren?, ad?, oda?, rol?, gecici?, oturum?}. Tanınmayan ajan kendiliğinden masa alır; gecici (alt ajan) işi bitince ayrılır.
+    oturum verilirse aynı kimlikli ajan, süren son oturum bitene kadar boşta görünmez."""
     t, i, durum = simdi(), ad_yap(x.get("id"), 40), x.get("durum")
     if not i or durum not in DURUMLAR:
         raise HTTPException(400, "id gerekli; durum şunlardan biri olmalı: " + ", ".join(DURUMLAR))
@@ -544,6 +583,17 @@ def ajan_yaz(x):
         oda = x["oda"] if x.get("oda") in ODA_ID else v["oda"] if v and v["oda"] in ODA_ID else ODA_ID[0]
         vt.execute("insert into ajan(id,ad,oda,rol,tur,limit_ad,sira,ayardan,gecici) values(?,?,?,?,'ajan',?,100,0,?)", (i, ad, oda, temiz(x.get("rol"), 40), ad, int(gecici)))
         e = vt.execute("select * from ajan where id=?", (i,)).fetchone()
+    kim, gorulme = duz(x.get("oturum"), 80), t
+    vt.execute("delete from calisma where ts<?", (t - SESSIZ_SN,))      # bitişi hiç gelmeyen oturum sonsuza dek sayılmaz
+    if durum in ("calisiyor", "bekliyor", "onay"):
+        if kim:
+            vt.execute("insert or replace into calisma values(?,?,?,?,?,?)", (i, kim, durum, gorev, veren, t))
+    elif kim:
+        vt.execute("delete from calisma where ajan=? and oturum=?", (i, kim))
+        if k := vt.execute("select * from calisma where ajan=? order by ts desc limit 1", (i,)).fetchone():
+            durum, gorev, veren, gorulme = k["durum"], k["gorev"], k["veren"], k["ts"]       # süren oturuma dönülür; süresi kendi son bildiriminden sayılır
+    else:
+        vt.execute("delete from calisma where ajan=?", (i,))           # oturum kimliği göndermeyen eski istemci: ajan bütünüyle boşta
     yeni_is = durum == "calisiyor" and (e["durum"] != "calisiyor" or e["gorev"] != gorev)
     if e["durum"] == "calisiyor" and (yeni_is or durum != "calisiyor"):
         vt.execute("update gecmis set bit=? where ajan=? and bit is null", (t, i))
@@ -551,7 +601,7 @@ def ajan_yaz(x):
         vt.execute("insert into gecmis(ajan,gorev,bas) values(?,?,?)", (i, gorev or "Çalıştı", t))
     # iş bitince son veren kalır: ekranda sonuç ona döner
     vt.execute("update ajan set durum=?,gorev=?,veren=?,gorev_bas=?,gorulme=?,son_is=? where id=?",
-               (durum, gorev, (veren if veren != i else "") if yeni_is else e["veren"], t if yeni_is or e["durum"] != durum else e["gorev_bas"], t, t if "calisiyor" in (durum, e["durum"]) else e["son_is"], i))
+               (durum, gorev, (veren if veren != i else "") if yeni_is else e["veren"], t if yeni_is or e["durum"] != durum else e["gorev_bas"], gorulme, t if "calisiyor" in (durum, e["durum"]) else e["son_is"], i))
     yay()
 
 
@@ -593,7 +643,8 @@ def not_yaz(x, kim):
         raise HTTPException(400, "tur karar, ders, bilgi ya da tercih; metin 3 ile 4000 harf arasında olmalı")
     if sirli("\n".join((baslik, metin, proje))):               # sessizce maskelenmez: gönderen düzeltmeli
         raise HTTPException(422, "Notta şifre, anahtar, telefon ya da e-posta var; çıkarıp yeniden gönder")
-    if vt.execute("select count(*) from notlar").fetchone()[0] >= 5000:
+    # sınır yalnız yeni kayda uygulanır; dolu tabloda var olan güncellenebilir
+    if not vt.execute("select 1 from notlar where proje=? and baslik=?", (proje, baslik)).fetchone() and vt.execute("select count(*) from notlar").fetchone()[0] >= 5000:
         raise HTTPException(409, "Not sınırı doldu")
     vt.execute("insert into notlar(tur,baslik,metin,proje,kim,ts) values(?,?,?,?,?,?) on conflict(proje,baslik) do update set tur=excluded.tur,metin=excluded.metin,kim=excluded.kim,ts=excluded.ts",
                (tur, baslik, metin, proje, kim, simdi()))
@@ -622,7 +673,7 @@ def limit_yaz(x):
     yuzde, kalan, tur = sayi(x.get("yuzde"), 0, 100), temiz(x.get("kalan"), 60), x.get("tur") or "abonelik"
     if yuzde is None and not kalan or tur not in ("abonelik", "kredi", "ucretsiz"):
         raise HTTPException(400, "yuzde (0-100) ya da kalan gerekli; tur abonelik, kredi ya da ucretsiz")
-    if vt.execute("select count(*) from sinir").fetchone()[0] >= 80:
+    if not vt.execute("select 1 from sinir where hizmet=? and ad=?", (hizmet, ad)).fetchone() and vt.execute("select count(*) from sinir").fetchone()[0] >= 80:
         raise HTTPException(409, "En çok 80 limit satırı olabilir")
     s = sayi(x.get("sifir"), 1, 5e9)
     vt.execute("insert or replace into sinir values(?,?,?,?,?,?,?)", (hizmet, ad, tur, yuzde, kalan, int(s) if s else None, simdi()))
